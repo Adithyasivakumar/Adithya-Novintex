@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team requests | TeamLeave</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-page="manager">
+  <header class="topbar">
+    <a class="brand" href="/">TeamLeave</a>
+    <nav><a href="/">Employee</a><a class="active" href="/manager">Manager</a></nav>
+  </header>
+  <main>
+    <section class="intro">
+      <div><p class="eyebrow">TEAM WORKSPACE</p><h1>Leave requests</h1>
+        <p>Review the checks and recommendation, then make the final decision.</p></div>
+      <label class="user-select">Signed in as
+        <select id="user-select" aria-label="Choose manager"></select>
+      </label>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">NEEDS YOUR REVIEW</p><h2>Pending requests</h2></div></div>
+      <div id="manager-requests" class="table-wrap">
+        <p class="muted">Choose a manager to view pending requests.</p>
+      </div>
+    </section>
+    <section class="panel log-panel" id="log-panel" hidden>
+      <div class="panel-heading"><div><p class="eyebrow">AUDIT TRAIL</p><h2>AI steps</h2></div>
+        <button type="button" class="button-secondary" id="close-logs">Close</button></div>
+      <ol id="agent-logs" class="log-list"></ol>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

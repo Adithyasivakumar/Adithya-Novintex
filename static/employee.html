@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My leave | TeamLeave</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-page="employee">
+  <header class="topbar">
+    <a class="brand" href="/">TeamLeave</a>
+    <nav><a class="active" href="/">Employee</a><a href="/manager">Manager</a></nav>
+  </header>
+  <main>
+    <section class="intro">
+      <div><p class="eyebrow">EMPLOYEE SELF-SERVICE</p><h1>My leave</h1>
+        <p>Request time off and see what the manager will review.</p></div>
+      <label class="user-select">Signed in as
+        <select id="user-select" aria-label="Choose employee"></select>
+      </label>
+    </section>
+    <section class="balance-card" id="balance-card" aria-live="polite">
+      <div><span class="eyebrow">LEAVE BALANCE</span><strong id="remaining">—</strong><span>days remaining</span></div>
+      <div class="balance-meta"><span id="used">— used</span><span id="total">— total</span></div>
+    </section>
+    <div class="content-grid">
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">NEW REQUEST</p><h2>Request leave</h2></div></div>
+        <form id="leave-form">
+          <div class="form-row">
+            <label>Start date<input type="date" name="start_date" required></label>
+            <label>End date<input type="date" name="end_date" required></label>
+          </div>
+          <label>Reason<textarea name="reason" rows="3" maxlength="300" required placeholder="A short note for your manager"></textarea></label>
+          <button type="submit">Check and send request</button>
+          <p class="form-message" id="form-message" role="status"></p>
+        </form>
+      </section>
+      <section class="panel request-panel">
+        <div class="panel-heading"><div><p class="eyebrow">YOUR HISTORY</p><h2>My requests</h2></div></div>
+        <div id="request-list" class="request-list"><p class="muted">Choose an employee to view requests.</p></div>
+      </section>
+    </div>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
