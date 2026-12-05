@@ -61,6 +61,20 @@ h3 { margin: 0; font-size: 15px; letter-spacing: -.2px; }
 .panel-heading p { margin: 5px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
 .panel-icon { width: 38px; height: 38px; }
 .accent-orange { color: var(--amber); background: var(--amber-light); }
+.account-create-form { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: end; gap: 11px; }
+.account-create-form button { min-height: 36px; }
+.accounts-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.account-card { min-width: 0; padding: 15px; border: 1px solid var(--line); border-radius: 10px; background: var(--white); }
+.account-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 13px; }
+.account-heading > div { display: grid; gap: 4px; min-width: 0; }
+.account-heading strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.role-label { color: var(--muted); font-size: 10px; text-transform: capitalize; }
+.account-edit-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 9px; }
+.account-edit-form .account-save { grid-column: 1 / -1; justify-self: start; }
+.account-actions { display: flex; gap: 8px; margin-top: 10px; }
+.button-secondary { border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
+.button-secondary:hover { background: var(--line); }
+[hidden] { display: none !important; }
 .form-grid { display: grid; gap: 13px; }
 .form-row, .time-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
 .current-record { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 10px 11px; border-radius: 7px; background: var(--paper); color: var(--muted); font-size: 10px; }
@@ -141,11 +155,14 @@ button:disabled { opacity: .55; cursor: wait; }
   .page-heading { align-items: stretch; flex-direction: column; }
   .user-select { width: 100%; }
   .two-column { grid-template-columns: 1fr; }
+  .account-create-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .accounts-list { grid-template-columns: 1fr; }
 }
 @media (max-width: 520px) {
   .topbar { height: 62px; }
   .brand { font-size: 17px; }
-  nav a { padding: 8px 9px; font-size: 11px; }
+  nav { gap: 2px; }
+  nav a { padding: 7px 5px; font-size: 10px; }
   .stats-grid { grid-template-columns: 1fr; gap: 9px; margin-bottom: 25px; }
   .stat-card { min-height: 82px; padding: 13px 15px; }
   .stat-icon { width: 36px; height: 36px; }
@@ -153,4 +170,5 @@ button:disabled { opacity: .55; cursor: wait; }
   .panel { padding: 16px; }
   .form-footer { align-items: flex-start; flex-direction: column; }
   .form-footer button { width: 100%; }
+  .account-create-form { grid-template-columns: 1fr; }
 }

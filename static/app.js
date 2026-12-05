@@ -54,7 +54,7 @@ function setupDateLimits() {
 
 async function setupUsers() {
   const users = await api("/users");
-  const allowedRole = page === "employee" ? "employee" : "manager";
+  const allowedRole = page;
   const options = users.filter((user) => user.role === allowedRole);
   for (const user of options) {
     const option = document.createElement("option");
@@ -88,8 +88,12 @@ async function refresh() {
     renderSummary(dashboard);
     renderCalendar(calendar);
     renderActivity(activity);
-    if (page === "employee") await refreshEmployee();
-    else await refreshManager();
+    if (page === "employee") {
+      await refreshEmployee();
+    } else {
+      await refreshManager();
+      if (page === "admin") renderAdminUsers(await api("/admin/users"));
+    }
     document.querySelector("#page-message").hidden = true;
   } catch (error) {
     const message = document.querySelector("#page-message");
@@ -107,11 +111,17 @@ function renderSummary(data) {
       ["↗", "Leave requests", data.pending_leave_requests, "awaiting a decision"],
       ["✓", "Attendance fixes", data.pending_attendance_corrections, "awaiting a decision"],
     ]
-    : [
+    : data.role === "manager"
+      ? [
       ["↗", "Leave requests", data.pending_leave_requests, "need your review"],
       ["✓", "Attendance fixes", data.pending_attendance_corrections, "need your review"],
       ["◎", "Team out today", data.team_members_off_today, `of ${data.team_members} team members`],
-    ];
+      ]
+      : [
+        ["↗", "Leave requests", data.pending_leave_requests, "across all teams"],
+        ["✓", "Attendance fixes", data.pending_attendance_corrections, "across all teams"],
+        ["◎", "Active accounts", data.active_accounts, `${data.team_members_off_today} team member(s) out today`],
+      ];
   for (const [icon, label, value, note] of values) {
     const card = node("article", "stat-card");
     card.append(node("span", "stat-icon", icon));
@@ -139,7 +149,8 @@ function renderCalendar(entries) {
     item.append(node("span", "list-icon", "↗"));
     const details = node("div", "list-details");
     details.append(node("strong", "", entry.name));
-    details.append(node("span", "", `${dateText} · ${entry.days} day(s)`));
+    const team = page === "admin" ? `${entry.team} · ` : "";
+    details.append(node("span", "", `${team}${dateText} · ${entry.days} day(s)`));
     item.append(details);
     list.append(item);
   }
@@ -356,6 +367,167 @@ function renderManagerCorrections(requests) {
   }
 }
 
+function fillManagerSelect(select, managers, selectedId = null) {
+  select.replaceChildren();
+  for (const manager of managers) {
+    if (!manager.is_active) continue;
+    const option = document.createElement("option");
+    option.value = manager.id;
+    option.textContent = `${manager.name} · ${manager.team}`;
+    select.append(option);
+  }
+  if (selectedId) select.value = String(selectedId);
+}
+
+function renderAdminUsers(users) {
+  const list = document.querySelector("#admin-users");
+  if (!list) return;
+  list.replaceChildren();
+  const managers = users.filter((user) => user.role === "manager" && user.is_active);
+  const createRole = document.querySelector("#create-role");
+  const createManagerField = document.querySelector("#create-manager-field");
+  const createBalanceField = document.querySelector("#create-balance-field");
+  const createManager = document.querySelector("#create-manager");
+  fillManagerSelect(createManager, managers);
+  function updateCreateFields() {
+    const employee = createRole.value === "employee";
+    createManagerField.hidden = !employee;
+    createBalanceField.hidden = !employee;
+    createManager.required = employee;
+  }
+  createRole.onchange = updateCreateFields;
+  updateCreateFields();
+
+  if (!users.length) {
+    list.append(node("p", "empty-state", "No employee or manager accounts yet."));
+    return;
+  }
+  for (const user of users) {
+    const card = node("article", "account-card");
+    const heading = node("div", "account-heading");
+    const identity = node("div", "");
+    identity.append(node("strong", "", user.name));
+    identity.append(node("span", "role-label", `${user.role} · ${user.team}`));
+    heading.append(identity);
+    heading.append(node(
+      "span",
+      `status ${user.is_active ? "status-approved" : "status-rejected"}`,
+      user.is_active ? "Active" : "Inactive",
+    ));
+
+    const form = node("form", "account-edit-form");
+    form.dataset.userId = user.id;
+    form.dataset.role = user.role;
+    const nameLabel = node("label", "", "Name");
+    const nameInput = document.createElement("input");
+    nameInput.name = "name";
+    nameInput.required = true;
+    nameInput.maxLength = 100;
+    nameInput.value = user.name;
+    nameLabel.append(nameInput);
+    const teamLabel = node("label", "", "Team");
+    const teamInput = document.createElement("input");
+    teamInput.name = "team";
+    teamInput.required = true;
+    teamInput.maxLength = 100;
+    teamInput.value = user.team;
+    teamLabel.append(teamInput);
+    form.append(nameLabel, teamLabel);
+
+    if (user.role === "employee") {
+      const managerLabel = node("label", "", "Manager");
+      const managerSelect = document.createElement("select");
+      managerSelect.name = "manager_id";
+      managerSelect.required = true;
+      fillManagerSelect(managerSelect, managers, user.manager_id);
+      managerLabel.append(managerSelect);
+      const balanceLabel = node("label", "", "Total leave days");
+      const balanceInput = document.createElement("input");
+      balanceInput.name = "total_days";
+      balanceInput.type = "number";
+      balanceInput.min = "0";
+      balanceInput.max = "365";
+      balanceInput.value = user.total_days;
+      balanceInput.required = true;
+      balanceLabel.append(balanceInput);
+      form.append(managerLabel, balanceLabel);
+    }
+
+    const save = node("button", "account-save", "Save changes");
+    save.type = "submit";
+    form.append(save);
+    form.addEventListener("submit", saveAccount);
+
+    const actions = node("div", "account-actions");
+    const toggle = node(
+      "button", "button-secondary",
+      user.is_active ? "Deactivate" : "Reactivate",
+    );
+    toggle.type = "button";
+    toggle.addEventListener("click", () => changeAccountStatus(user));
+    const remove = node("button", "button-danger", "Delete");
+    remove.type = "button";
+    remove.addEventListener("click", () => removeAccount(user));
+    actions.append(toggle, remove);
+    card.append(heading, form, actions);
+    list.append(card);
+  }
+}
+
+async function saveAccount(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = new FormData(form);
+  const role = form.dataset.role;
+  try {
+    await api(`/admin/users/${form.dataset.userId}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        name: data.get("name"),
+        team: data.get("team"),
+        manager_id: role === "employee" ? Number(data.get("manager_id")) : null,
+        total_days: role === "employee" ? Number(data.get("total_days")) : null,
+      }),
+    });
+    await refresh();
+    setAccountMessage("Account updated.");
+  } catch (error) {
+    setAccountMessage(error.message, true);
+  }
+}
+
+async function changeAccountStatus(user) {
+  try {
+    await api(`/admin/users/${user.id}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_active: !user.is_active }),
+    });
+    await refresh();
+    setAccountMessage(user.is_active ? "Account deactivated; its records are preserved." : "Account reactivated.");
+  } catch (error) {
+    setAccountMessage(error.message, true);
+  }
+}
+
+async function removeAccount(user) {
+  if (!window.confirm(`Permanently delete ${user.name}? Accounts with history can only be deactivated.`)) {
+    return;
+  }
+  try {
+    await api(`/admin/users/${user.id}`, { method: "DELETE" });
+    await refresh();
+    setAccountMessage("Account deleted.");
+  } catch (error) {
+    setAccountMessage(error.message, true);
+  }
+}
+
+function setAccountMessage(message, isError = false) {
+  const target = document.querySelector("#account-message");
+  if (!target) return;
+  setMessage(target, message, isError);
+}
+
 async function decide(id, kind, decision, comment, button) {
   if (!comment.value.trim()) {
     comment.setCustomValidity("Add a short reason for this decision.");
@@ -468,6 +640,35 @@ document.querySelector("#correction-form")?.addEventListener("submit", async (ev
     setMessage(message, error.message, true);
   } finally {
     button.disabled = false;
+  }
+});
+
+document.querySelector("#create-user-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = new FormData(form);
+  const role = data.get("role");
+  const submitButton = form.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
+  try {
+    await api("/admin/users", {
+      method: "POST",
+      body: JSON.stringify({
+        name: data.get("name"),
+        role,
+        team: data.get("team"),
+        manager_id: role === "employee" ? Number(data.get("manager_id")) : null,
+        total_days: role === "employee" ? Number(data.get("total_days")) : null,
+      }),
+    });
+    form.reset();
+    document.querySelector("#create-role").dispatchEvent(new Event("change"));
+    await refresh();
+    setAccountMessage("Account created.");
+  } catch (error) {
+    setAccountMessage(error.message, true);
+  } finally {
+    submitButton.disabled = false;
   }
 });
 

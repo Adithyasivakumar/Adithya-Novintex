@@ -10,6 +10,7 @@ PEOPLE = [
     (4, "Sam Rivera", "employee", TEAM, 1, 2),
     (5, "Taylor Kim", "employee", TEAM, 1, 18),
     (6, "Casey Brooks", "employee", TEAM, 1, 10),
+    (7, "Alex Morgan", "admin", "All teams", None, None),
 ]
 
 
@@ -28,7 +29,7 @@ def main() -> None:
             """
             INSERT INTO leave_balances (user_id, total_days, used_days)
             VALUES (?, ?, 0)
-            ON CONFLICT(user_id) DO UPDATE SET total_days = excluded.total_days
+            ON CONFLICT(user_id) DO NOTHING
             """,
             [(person[0], person[5]) for person in PEOPLE if person[5] is not None],
         )

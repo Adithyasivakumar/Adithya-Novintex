@@ -4,7 +4,8 @@ Daywise is a small employee attendance and leave workspace. Employees can reques
 time off, ask for attendance-time corrections, check their balance, and follow
 manager decisions. Managers review requests, see the approved team leave calendar,
 and can follow a shared activity feed. Leave recommendations are advisory; the
-manager makes the final decision.
+manager makes the final decision. Admins can manage employee and manager accounts,
+adjust employee leave balances, and review requests across all teams.
 
 ## Run locally
 
@@ -17,15 +18,18 @@ From the project root, run these three commands:
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the employee workspace,
 [http://127.0.0.1:8000/manager](http://127.0.0.1:8000/manager) for the manager
 workspace, and [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for the API.
+The Admin workspace is at [http://127.0.0.1:8000/admin](http://127.0.0.1:8000/admin).
 Edit `.env` to set `ANTHROPIC_API_KEY` for Claude. Without it, the rule-based
 explanation fallback works without an external AI call.
 The demo login is a role-specific dropdown without passwords; it is not production
-authentication. The seed includes a pending attendance correction to make the
-manager review flow easy to try.
+authentication. The seeded Admin account is Alex Morgan. Admins can create, edit,
+deactivate, reactivate, or delete employee and manager accounts. Accounts with
+attendance or request history can only be deactivated so their records are retained.
+The seed includes a pending attendance correction to make the review flow easy to try.
 
 ## Architecture
 
-1. Plain HTML, CSS, and JavaScript in `static/` provide employee and manager pages.
+1. Plain HTML, CSS, and JavaScript in `static/` provide employee, manager, and admin pages.
 2. FastAPI in `app/main.py` serves those pages and the JSON API.
 3. SQLite in `app/database.py` stores users, balances, leave and attendance records, activity, and AI tool logs.
 4. `app/rules.py` owns editable leave limits and normal-code rule checks.

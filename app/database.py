@@ -12,17 +12,70 @@ def connect() -> sqlite3.Connection:
     return connection
 
 
+def migrate_users(connection: sqlite3.Connection) -> None:
+    """Rebuild the users table to allow the admin role on existing databases."""
+    table = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'"
+    ).fetchone()
+    if table is None:
+        return
+    columns = {
+        row["name"]
+        for row in connection.execute("PRAGMA table_info(users)").fetchall()
+    }
+    if "admin" in table["sql"] and "is_active" in columns:
+        return
+
+    connection.execute("PRAGMA foreign_keys = OFF")
+    try:
+        connection.execute("BEGIN")
+        connection.execute("DROP TABLE IF EXISTS users_new")
+        connection.execute(
+            """
+            CREATE TABLE users_new (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (
+                    role IN ('employee', 'manager', 'admin')
+                ),
+                team TEXT NOT NULL,
+                manager_id INTEGER REFERENCES users(id),
+                is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
+            )
+            """
+        )
+        active_value = "is_active" if "is_active" in columns else "1"
+        connection.execute(
+            f"""
+            INSERT INTO users_new (id, name, role, team, manager_id, is_active)
+            SELECT id, name, role, team, manager_id, {active_value} FROM users
+            """
+        )
+        connection.execute("DROP TABLE users")
+        connection.execute("ALTER TABLE users_new RENAME TO users")
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.execute("PRAGMA foreign_keys = ON")
+
+
 def init_db() -> None:
     """Create the application tables when they do not exist."""
     with connect() as connection:
+        migrate_users(connection)
         connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY,
                 name TEXT NOT NULL,
-                role TEXT NOT NULL CHECK (role IN ('employee', 'manager')),
+                role TEXT NOT NULL CHECK (
+                    role IN ('employee', 'manager', 'admin')
+                ),
                 team TEXT NOT NULL,
-                manager_id INTEGER REFERENCES users(id)
+                manager_id INTEGER REFERENCES users(id),
+                is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
             );
             CREATE TABLE IF NOT EXISTS leave_balances (
                 user_id INTEGER PRIMARY KEY REFERENCES users(id),

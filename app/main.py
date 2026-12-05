@@ -1,6 +1,7 @@
 import sqlite3
 from datetime import date, time
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -42,6 +43,25 @@ class AttendanceCorrectionInput(BaseModel):
     reason: str = Field(min_length=1, max_length=300)
 
 
+class AdminUserCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    role: Literal["employee", "manager"]
+    team: str = Field(min_length=1, max_length=100)
+    manager_id: int | None = None
+    total_days: int | None = Field(default=None, ge=0, le=365)
+
+
+class AdminUserUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    team: str = Field(min_length=1, max_length=100)
+    manager_id: int | None
+    total_days: int | None = Field(default=None, ge=0, le=365)
+
+
+class AdminUserStatus(BaseModel):
+    is_active: bool
+
+
 def get_user(user_id: int):
     with connect() as connection:
         user = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -53,7 +73,35 @@ def get_user(user_id: int):
 def require_selected_user(selected_id: int, header_id: int | None):
     if header_id is None or selected_id != header_id:
         raise HTTPException(status_code=403, detail="Choose your own user account.")
-    return get_user(header_id)
+    user = get_user(header_id)
+    if not user["is_active"]:
+        raise HTTPException(status_code=403, detail="This account is inactive.")
+    return user
+
+
+def require_admin(header_id: int | None):
+    if header_id is None:
+        raise HTTPException(status_code=403, detail="Admin access required.")
+    admin = get_user(header_id)
+    if admin["role"] != "admin" or not admin["is_active"]:
+        raise HTTPException(status_code=403, detail="Admin access required.")
+    return admin
+
+
+def validate_employee_manager(
+    connection: sqlite3.Connection, team: str, manager_id: int | None
+) -> None:
+    if manager_id is None:
+        raise HTTPException(status_code=400, detail="Choose a manager for this employee.")
+    manager = connection.execute(
+        "SELECT role, team, is_active FROM users WHERE id = ?", (manager_id,)
+    ).fetchone()
+    if manager is None or manager["role"] != "manager" or not manager["is_active"]:
+        raise HTTPException(status_code=400, detail="Choose an active manager.")
+    if manager["team"] != team:
+        raise HTTPException(
+            status_code=400, detail="Employee and manager must belong to the same team."
+        )
 
 
 def get_request(request_id: int):
@@ -99,13 +147,262 @@ def manager_page():
     return FileResponse(BASE_DIR / "static" / "manager.html")
 
 
+@app.get("/admin")
+def admin_page():
+    return FileResponse(BASE_DIR / "static" / "admin.html")
+
+
 @app.get("/users")
 def users():
     with connect() as connection:
         rows = connection.execute(
-            "SELECT id, name, role, team FROM users ORDER BY id"
+            "SELECT id, name, role, team FROM users WHERE is_active = 1 ORDER BY id"
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+@app.get("/admin/users")
+def admin_users(x_user_id: int | None = Header(default=None)):
+    require_admin(x_user_id)
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT u.id, u.name, u.role, u.team, u.manager_id, u.is_active,
+                   m.name AS manager_name, b.total_days, b.used_days
+            FROM users u
+            LEFT JOIN users m ON m.id = u.manager_id
+            LEFT JOIN leave_balances b ON b.user_id = u.id
+            WHERE u.role IN ('employee', 'manager')
+            ORDER BY u.role, u.name
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@app.post("/admin/users", status_code=201)
+def create_user(
+    payload: AdminUserCreate, x_user_id: int | None = Header(default=None)
+):
+    admin = require_admin(x_user_id)
+    name, team = payload.name.strip(), payload.team.strip()
+    if not name or not team:
+        raise HTTPException(status_code=400, detail="Name and team are required.")
+    if payload.role == "employee" and payload.total_days is None:
+        raise HTTPException(
+            status_code=400, detail="Set a leave balance for the new employee."
+        )
+    if payload.role == "manager" and payload.manager_id is not None:
+        raise HTTPException(status_code=400, detail="A manager cannot report to another manager.")
+
+    with connect() as connection:
+        if payload.role == "employee":
+            validate_employee_manager(connection, team, payload.manager_id)
+        cursor = connection.execute(
+            """
+            INSERT INTO users (name, role, team, manager_id)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                name,
+                payload.role,
+                team,
+                payload.manager_id if payload.role == "employee" else None,
+            ),
+        )
+        user_id = cursor.lastrowid
+        if payload.role == "employee":
+            connection.execute(
+                "INSERT INTO leave_balances (user_id, total_days) VALUES (?, ?)",
+                (user_id, payload.total_days),
+            )
+        add_activity(
+            connection,
+            admin["id"],
+            user_id,
+            team,
+            "account_created",
+            f"{admin['name']} created a {payload.role} account for {name}.",
+        )
+    return {"id": user_id, "name": name, "role": payload.role}
+
+
+@app.put("/admin/users/{user_id}")
+def update_user(
+    user_id: int,
+    payload: AdminUserUpdate,
+    x_user_id: int | None = Header(default=None),
+):
+    admin = require_admin(x_user_id)
+    name, team = payload.name.strip(), payload.team.strip()
+    if not name or not team:
+        raise HTTPException(status_code=400, detail="Name and team are required.")
+    with connect() as connection:
+        user = connection.execute(
+            "SELECT * FROM users WHERE id = ? AND role IN ('employee', 'manager')",
+            (user_id,),
+        ).fetchone()
+        if user is None:
+            raise HTTPException(status_code=404, detail="Employee or manager not found.")
+        if user["role"] == "employee":
+            validate_employee_manager(connection, team, payload.manager_id)
+            balance_row = connection.execute(
+                "SELECT used_days FROM leave_balances WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if balance_row is None:
+                raise HTTPException(status_code=404, detail="Leave balance not found.")
+            if payload.total_days is None:
+                raise HTTPException(
+                    status_code=400, detail="Set a leave balance for this employee."
+                )
+            if payload.total_days < balance_row["used_days"]:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Leave balance cannot be below days already used.",
+                )
+            connection.execute(
+                "UPDATE leave_balances SET total_days = ? WHERE user_id = ?",
+                (payload.total_days, user_id),
+            )
+        else:
+            if payload.manager_id is not None or payload.total_days is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Managers do not have a reporting manager or leave balance.",
+                )
+            if team != user["team"]:
+                other_team_reports = connection.execute(
+                    """
+                    SELECT COUNT(*) FROM users
+                    WHERE manager_id = ? AND team != ?
+                    """,
+                    (user_id, team),
+                ).fetchone()[0]
+                if other_team_reports:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Reassign this manager's reports before changing their team.",
+                    )
+
+        connection.execute(
+            """
+            UPDATE users SET name = ?, team = ?, manager_id = ?
+            WHERE id = ?
+            """,
+            (
+                name,
+                team,
+                payload.manager_id if user["role"] == "employee" else None,
+                user_id,
+            ),
+        )
+        add_activity(
+            connection,
+            admin["id"],
+            user_id,
+            team,
+            "account_updated",
+            f"{admin['name']} updated {name}'s account.",
+        )
+    return {"id": user_id, "name": name, "role": user["role"]}
+
+
+@app.patch("/admin/users/{user_id}/status")
+def set_user_status(
+    user_id: int,
+    payload: AdminUserStatus,
+    x_user_id: int | None = Header(default=None),
+):
+    admin = require_admin(x_user_id)
+    with connect() as connection:
+        user = connection.execute(
+            "SELECT * FROM users WHERE id = ? AND role IN ('employee', 'manager')",
+            (user_id,),
+        ).fetchone()
+        if user is None:
+            raise HTTPException(status_code=404, detail="Employee or manager not found.")
+        if not payload.is_active and user["role"] == "manager":
+            reports = connection.execute(
+                "SELECT COUNT(*) FROM users WHERE manager_id = ?", (user_id,)
+            ).fetchone()[0]
+            if reports:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Reassign this manager's employees before deactivating them.",
+                )
+        connection.execute(
+            "UPDATE users SET is_active = ? WHERE id = ?",
+            (int(payload.is_active), user_id),
+        )
+        event = "account_activated" if payload.is_active else "account_deactivated"
+        verb = "activated" if payload.is_active else "deactivated"
+        add_activity(
+            connection,
+            admin["id"],
+            user_id,
+            user["team"],
+            event,
+            f"{admin['name']} {verb} {user['name']}'s account.",
+        )
+    return {"id": user_id, "is_active": payload.is_active}
+
+
+@app.delete("/admin/users/{user_id}")
+def delete_user(
+    user_id: int, x_user_id: int | None = Header(default=None)
+):
+    admin = require_admin(x_user_id)
+    with connect() as connection:
+        user = connection.execute(
+            "SELECT * FROM users WHERE id = ? AND role IN ('employee', 'manager')",
+            (user_id,),
+        ).fetchone()
+        if user is None:
+            raise HTTPException(status_code=404, detail="Employee or manager not found.")
+        if user["role"] == "manager":
+            reports = connection.execute(
+                "SELECT COUNT(*) FROM users WHERE manager_id = ?", (user_id,)
+            ).fetchone()[0]
+            if reports:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Reassign this manager's employees before deleting them.",
+                )
+        history = connection.execute(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM leave_requests WHERE user_id = ?) +
+                (SELECT COUNT(*) FROM attendance_records WHERE user_id = ?) +
+                (SELECT COUNT(*) FROM attendance_corrections WHERE user_id = ?) +
+                (SELECT COUNT(*) FROM activity_logs
+                 WHERE (actor_id = ? OR subject_user_id = ?)
+                   AND event_type NOT IN (
+                       'account_created', 'account_updated',
+                       'account_activated', 'account_deactivated'
+                   ))
+            """,
+            (user_id, user_id, user_id, user_id, user_id),
+        ).fetchone()[0]
+        if history:
+            raise HTTPException(
+                status_code=409,
+                detail="This account has history. Deactivate it to preserve its records.",
+            )
+        connection.execute(
+            "DELETE FROM activity_logs WHERE actor_id = ? OR subject_user_id = ?",
+            (user_id, user_id),
+        )
+        connection.execute("DELETE FROM leave_balances WHERE user_id = ?", (user_id,))
+        connection.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        add_activity(
+            connection,
+            admin["id"],
+            admin["id"],
+            user["team"],
+            "account_deleted",
+            f"{admin['name']} permanently deleted {user['name']}'s account.",
+        )
+    return {"id": user_id, "deleted": True}
 
 
 @app.get("/dashboard")
@@ -140,6 +437,38 @@ def dashboard(user_id: int, x_user_id: int | None = Header(default=None)):
                 "pending_attendance_corrections": corrections_pending,
             }
 
+        if viewer["role"] == "admin":
+            leave_pending = connection.execute(
+                "SELECT COUNT(*) FROM leave_requests WHERE status = 'pending'"
+            ).fetchone()[0]
+            corrections_pending = connection.execute(
+                """
+                SELECT COUNT(*) FROM attendance_corrections
+                WHERE status = 'pending'
+                """
+            ).fetchone()[0]
+            active_accounts = connection.execute(
+                """
+                SELECT COUNT(*) FROM users
+                WHERE is_active = 1 AND role IN ('employee', 'manager')
+                """
+            ).fetchone()[0]
+            off_today = connection.execute(
+                """
+                SELECT COUNT(DISTINCT r.user_id) FROM leave_requests r
+                WHERE r.status = 'approved'
+                  AND r.start_date <= ? AND r.end_date >= ?
+                """,
+                (date.today().isoformat(), date.today().isoformat()),
+            ).fetchone()[0]
+            return {
+                "role": "admin",
+                "pending_leave_requests": leave_pending,
+                "pending_attendance_corrections": corrections_pending,
+                "active_accounts": active_accounts,
+                "team_members_off_today": off_today,
+            }
+
         leave_pending = connection.execute(
             """
             SELECT COUNT(*) FROM leave_requests r
@@ -157,7 +486,7 @@ def dashboard(user_id: int, x_user_id: int | None = Header(default=None)):
             (user_id,),
         ).fetchone()[0]
         team_members = connection.execute(
-            "SELECT COUNT(*) FROM users WHERE manager_id = ?",
+            "SELECT COUNT(*) FROM users WHERE manager_id = ? AND is_active = 1",
             (user_id,),
         ).fetchone()[0]
         off_today = connection.execute(
@@ -183,33 +512,48 @@ def team_calendar(user_id: int, x_user_id: int | None = Header(default=None)):
     viewer = require_selected_user(user_id, x_user_id)
     today = date.today().isoformat()
     with connect() as connection:
-        rows = connection.execute(
-            """
-            SELECT u.name, r.start_date, r.end_date, r.days
-            FROM leave_requests r JOIN users u ON u.id = r.user_id
-            WHERE u.team = ? AND r.status = 'approved' AND r.end_date >= ?
-            ORDER BY r.start_date, u.name LIMIT 20
-            """,
-            (viewer["team"], today),
-        ).fetchall()
+        if viewer["role"] == "admin":
+            rows = connection.execute(
+                """
+                SELECT u.name, u.team, r.start_date, r.end_date, r.days
+                FROM leave_requests r JOIN users u ON u.id = r.user_id
+                WHERE r.status = 'approved' AND r.end_date >= ?
+                ORDER BY r.start_date, u.team, u.name LIMIT 40
+                """,
+                (today,),
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                """
+                SELECT u.name, u.team, r.start_date, r.end_date, r.days
+                FROM leave_requests r JOIN users u ON u.id = r.user_id
+                WHERE u.team = ? AND r.status = 'approved' AND r.end_date >= ?
+                ORDER BY r.start_date, u.name LIMIT 20
+                """,
+                (viewer["team"], today),
+            ).fetchall()
     return [dict(row) for row in rows]
 
 
 @app.get("/activity")
 def recent_activity(user_id: int, x_user_id: int | None = Header(default=None)):
     viewer = require_selected_user(user_id, x_user_id)
-    filter_column = "a.subject_user_id" if viewer["role"] == "employee" else "a.team"
-    filter_value = user_id if viewer["role"] == "employee" else viewer["team"]
+    if viewer["role"] == "admin":
+        where_clause, filter_value = "", ()
+    elif viewer["role"] == "employee":
+        where_clause, filter_value = "WHERE a.subject_user_id = ?", (user_id,)
+    else:
+        where_clause, filter_value = "WHERE a.team = ?", (viewer["team"],)
     with connect() as connection:
         rows = connection.execute(
             f"""
             SELECT a.event_type, a.summary, a.created_at, actor.name AS actor_name
             FROM activity_logs a
             JOIN users actor ON actor.id = a.actor_id
-            WHERE {filter_column} = ?
+            {where_clause}
             ORDER BY a.id DESC LIMIT 20
             """,
-            (filter_value,),
+            filter_value,
         ).fetchall()
     return [dict(row) for row in rows]
 
@@ -434,18 +778,20 @@ def manager_corrections(
     manager_id: int, x_user_id: int | None = Header(default=None)
 ):
     manager = require_selected_user(manager_id, x_user_id)
-    if manager["role"] != "manager":
+    if manager["role"] not in {"manager", "admin"}:
         raise HTTPException(status_code=403, detail="Manager access required.")
+    team_filter = "AND u.manager_id = ?" if manager["role"] == "manager" else ""
+    parameters = (manager_id,) if manager["role"] == "manager" else ()
     with connect() as connection:
         rows = connection.execute(
-            """
+            f"""
             SELECT c.*, u.name AS employee_name
             FROM attendance_corrections c
             JOIN users u ON u.id = c.user_id
-            WHERE c.status = 'pending' AND u.manager_id = ?
+            WHERE c.status = 'pending' {team_filter}
             ORDER BY c.created_at
             """,
-            (manager_id,),
+            parameters,
         ).fetchall()
     return [dict(row) for row in rows]
 
@@ -457,7 +803,7 @@ def decide_attendance_correction(
     x_user_id: int | None = Header(default=None),
 ):
     manager = require_selected_user(payload.manager_id, x_user_id)
-    if manager["role"] != "manager":
+    if manager["role"] not in {"manager", "admin"}:
         raise HTTPException(status_code=403, detail="Manager access required.")
     if payload.decision not in {"approve", "reject"}:
         raise HTTPException(status_code=400, detail="Decision must be approve or reject.")
@@ -466,7 +812,7 @@ def decide_attendance_correction(
     with connect() as connection:
         correction = connection.execute(
             """
-            SELECT c.*, u.name, u.manager_id
+            SELECT c.*, u.name, u.manager_id, u.team
             FROM attendance_corrections c JOIN users u ON u.id = c.user_id
             WHERE c.id = ?
             """,
@@ -474,7 +820,7 @@ def decide_attendance_correction(
         ).fetchone()
         if correction is None:
             raise HTTPException(status_code=404, detail="Attendance correction not found.")
-        if correction["manager_id"] != manager["id"]:
+        if manager["role"] == "manager" and correction["manager_id"] != manager["id"]:
             raise HTTPException(
                 status_code=403, detail="This correction is not on your team."
             )
@@ -544,7 +890,7 @@ def decide_attendance_correction(
             connection,
             manager["id"],
             correction["user_id"],
-            manager["team"],
+            correction["team"],
             f"attendance_correction_{status}",
             f"{manager['name']} {status} {correction['name']}'s attendance correction.",
         )
@@ -560,20 +906,23 @@ def manager_requests(
     manager_id: int, x_user_id: int | None = Header(default=None)
 ):
     manager = require_selected_user(manager_id, x_user_id)
-    if manager["role"] != "manager":
+    if manager["role"] not in {"manager", "admin"}:
         raise HTTPException(status_code=403, detail="Manager access required.")
+    manager_filter = "AND u.manager_id = ?" if manager["role"] == "manager" else ""
+    parameters = (manager_id,) if manager["role"] == "manager" else ()
     with connect() as connection:
         rows = connection.execute(
-            """
+            f"""
             SELECT r.*, u.name AS employee_name,
+                   u.team, u.manager_id,
                    b.total_days - b.used_days AS remaining_days
             FROM leave_requests r
             JOIN users u ON u.id = r.user_id
             JOIN leave_balances b ON b.user_id = u.id
-            WHERE r.status = 'pending' AND u.manager_id = ?
+            WHERE r.status = 'pending' {manager_filter}
             ORDER BY r.created_at
             """,
-            (manager_id,),
+            parameters,
         ).fetchall()
         requests = []
         for row in rows:
@@ -585,7 +934,7 @@ def manager_requests(
                 WHERE u.team = ? AND r.status = 'approved'
                   AND r.start_date <= ? AND r.end_date >= ?
                 """,
-                (manager["team"], item["end_date"], item["start_date"]),
+                (item["team"], item["end_date"], item["start_date"]),
             ).fetchall()
             check = evaluate_request(
                 date.fromisoformat(item["start_date"]),
@@ -605,14 +954,14 @@ def decide_request(
     x_user_id: int | None = Header(default=None),
 ):
     manager = require_selected_user(payload.manager_id, x_user_id)
-    if manager["role"] != "manager":
+    if manager["role"] not in {"manager", "admin"}:
         raise HTTPException(status_code=403, detail="Manager access required.")
     if payload.decision not in {"approve", "reject"}:
         raise HTTPException(status_code=400, detail="Decision must be approve or reject.")
     if not payload.comment.strip():
         raise HTTPException(status_code=400, detail="Please add a short decision reason.")
     request = get_request(request_id)
-    if request["manager_id"] != manager["id"]:
+    if manager["role"] == "manager" and request["manager_id"] != manager["id"]:
         raise HTTPException(status_code=403, detail="This request is not on your team.")
     if request["status"] != "pending":
         raise HTTPException(status_code=409, detail="This request has already been decided.")
@@ -636,7 +985,7 @@ def decide_request(
             connection,
             manager["id"],
             request["user_id"],
-            manager["team"],
+            request["team"],
             f"leave_{status}",
             f"{manager['name']} {status} {request['name']}'s leave request.",
         )
@@ -648,6 +997,8 @@ def agent_logs(request_id: int, x_user_id: int | None = Header(default=None)):
     if x_user_id is None:
         raise HTTPException(status_code=403, detail="Select a user account.")
     viewer = get_user(x_user_id)
+    if not viewer["is_active"]:
+        raise HTTPException(status_code=403, detail="This account is inactive.")
     request = get_request(request_id)
     if viewer["role"] == "employee" and request["user_id"] != viewer["id"]:
         raise HTTPException(status_code=403, detail="This request is not yours.")

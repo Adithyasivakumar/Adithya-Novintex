@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f5">
+  <title>Admin workspace | Daywise</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-page="admin">
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Daywise home"><span class="brand-mark">D</span>daywise</a>
+    <nav aria-label="Main navigation">
+      <a href="/">Employee</a>
+      <a href="/manager">Manager</a>
+      <a class="active" href="/admin">Admin</a>
+    </nav>
+  </header>
+  <main>
+    <section class="page-heading">
+      <div>
+        <p class="eyebrow">ADMIN WORKSPACE · ALL TEAMS</p>
+        <h1>One place to keep things moving.</h1>
+        <p class="subtitle">Manage accounts, balances, requests, and team activity.</p>
+      </div>
+      <label class="user-select">Viewing as
+        <select id="user-select" aria-label="Choose admin"></select>
+      </label>
+    </section>
+
+    <section id="summary-cards" class="stats-grid" aria-label="Organization summary"></section>
+    <p id="page-message" class="page-message" role="status" hidden></p>
+
+    <section class="section-block">
+      <div class="section-title">
+        <div><p class="eyebrow">PEOPLE & ACCESS</p><h2>Accounts</h2></div>
+      </div>
+      <section class="panel">
+        <div class="panel-heading"><div><h3>Add an employee or manager</h3><p>Employees need an active manager and a leave balance.</p></div></div>
+        <form id="create-user-form" class="account-create-form">
+          <label>Name<input name="name" maxlength="100" required placeholder="Full name"></label>
+          <label>Role<select name="role" id="create-role"><option value="employee">Employee</option><option value="manager">Manager</option></select></label>
+          <label>Team<input name="team" maxlength="100" required placeholder="Team name"></label>
+          <label id="create-manager-field">Manager<select name="manager_id" id="create-manager"></select></label>
+          <label id="create-balance-field">Annual leave days<input name="total_days" type="number" min="0" max="365" value="15"></label>
+          <button type="submit">Create account</button>
+        </form>
+        <p id="account-message" class="form-message" role="status"></p>
+      </section>
+      <div id="admin-users" class="accounts-list"></div>
+    </section>
+
+    <section class="section-block">
+      <div class="section-title">
+        <div><p class="eyebrow">ALL TEAMS</p><h2>Requests to review</h2></div>
+        <span class="live-label"><span></span>Organization-wide</span>
+      </div>
+      <div class="two-column">
+        <section class="panel">
+          <div class="panel-heading"><div><h3>Time off <span id="leave-count" class="count-pill">0</span></h3><p>AI checks are advisory; approve or reject with a reason.</p></div></div>
+          <div id="manager-requests" class="request-list"></div>
+        </section>
+        <section class="panel">
+          <div class="panel-heading"><div><h3>Attendance corrections <span id="correction-count" class="count-pill">0</span></h3><p>Approval updates the employee's attendance record.</p></div></div>
+          <div id="manager-corrections" class="request-list"></div>
+        </section>
+      </div>
+    </section>
+
+    <section class="two-column section-block">
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">UPCOMING</p><h3>Organization leave calendar</h3></div></div>
+        <div id="team-calendar" class="simple-list"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">AUDIT TRAIL</p><h3>Recent activity</h3></div></div>
+        <div id="activity-list" class="activity-list"></div>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="agent-dialog" class="agent-dialog">
+    <div class="panel-heading"><div><p class="eyebrow">DECISION CONTEXT</p><h2>AI check steps</h2></div><button id="close-agent-dialog" class="icon-button" type="button" aria-label="Close">×</button></div>
+    <ol id="agent-logs" class="log-list"></ol>
+  </dialog>
+  <script src="/static/app.js"></script>
+</body>
+</html>
