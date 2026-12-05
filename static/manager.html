@@ -3,34 +3,66 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Team requests | TeamLeave</title>
+  <meta name="theme-color" content="#f5f7f5">
+  <title>Manager workspace | Daywise</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-page="manager">
   <header class="topbar">
-    <a class="brand" href="/">TeamLeave</a>
-    <nav><a href="/">Employee</a><a class="active" href="/manager">Manager</a></nav>
+    <a class="brand" href="/" aria-label="Daywise home"><span class="brand-mark">D</span>daywise</a>
+    <nav aria-label="Main navigation">
+      <a href="/">Employee</a>
+      <a class="active" href="/manager">Manager</a>
+    </nav>
   </header>
   <main>
-    <section class="intro">
-      <div><p class="eyebrow">TEAM WORKSPACE</p><h1>Leave requests</h1>
-        <p>Review the checks and recommendation, then make the final decision.</p></div>
-      <label class="user-select">Signed in as
+    <section class="page-heading">
+      <div>
+        <p class="eyebrow">MANAGER WORKSPACE</p>
+        <h1>Good work starts with a clear view.</h1>
+        <p class="subtitle">Review team requests, understand the context, then decide.</p>
+      </div>
+      <label class="user-select">Viewing as
         <select id="user-select" aria-label="Choose manager"></select>
       </label>
     </section>
-    <section class="panel">
-      <div class="panel-heading"><div><p class="eyebrow">NEEDS YOUR REVIEW</p><h2>Pending requests</h2></div></div>
-      <div id="manager-requests" class="table-wrap">
-        <p class="muted">Choose a manager to view pending requests.</p>
+
+    <section id="summary-cards" class="stats-grid" aria-label="Team summary"></section>
+    <p id="page-message" class="page-message" role="status" hidden></p>
+
+    <section class="section-block">
+      <div class="section-title">
+        <div><p class="eyebrow">NEEDS YOUR REVIEW</p><h2>Team requests</h2></div>
+        <span class="live-label"><span></span>Live queue</span>
+      </div>
+      <div class="two-column">
+        <section class="panel">
+          <div class="panel-heading"><div><h3>Time off <span id="leave-count" class="count-pill">0</span></h3><p>AI checks the rules and calendar; you make the final call.</p></div></div>
+          <div id="manager-requests" class="request-list"></div>
+        </section>
+        <section class="panel">
+          <div class="panel-heading"><div><h3>Attendance corrections <span id="correction-count" class="count-pill">0</span></h3><p>Review the recorded and requested times before deciding.</p></div></div>
+          <div id="manager-corrections" class="request-list"></div>
+        </section>
       </div>
     </section>
-    <section class="panel log-panel" id="log-panel" hidden>
-      <div class="panel-heading"><div><p class="eyebrow">AUDIT TRAIL</p><h2>AI steps</h2></div>
-        <button type="button" class="button-secondary" id="close-logs">Close</button></div>
-      <ol id="agent-logs" class="log-list"></ol>
+
+    <section class="two-column section-block">
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">UPCOMING</p><h3>Team leave calendar</h3></div></div>
+        <div id="team-calendar" class="simple-list"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">TEAM UPDATES</p><h3>Recent activity</h3></div></div>
+        <div id="activity-list" class="activity-list"></div>
+      </section>
     </section>
   </main>
+
+  <dialog id="agent-dialog" class="agent-dialog">
+    <div class="panel-heading"><div><p class="eyebrow">DECISION CONTEXT</p><h2>AI check steps</h2></div><button id="close-agent-dialog" class="icon-button" type="button" aria-label="Close">×</button></div>
+    <ol id="agent-logs" class="log-list"></ol>
+  </dialog>
   <script src="/static/app.js"></script>
 </body>
 </html>

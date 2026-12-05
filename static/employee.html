@@ -3,44 +3,102 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>My leave | TeamLeave</title>
+  <meta name="theme-color" content="#f5f7f5">
+  <title>Employee workspace | Daywise</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-page="employee">
   <header class="topbar">
-    <a class="brand" href="/">TeamLeave</a>
-    <nav><a class="active" href="/">Employee</a><a href="/manager">Manager</a></nav>
+    <a class="brand" href="/" aria-label="Daywise home"><span class="brand-mark">D</span>daywise</a>
+    <nav aria-label="Main navigation">
+      <a class="active" href="/">Employee</a>
+      <a href="/manager">Manager</a>
+    </nav>
   </header>
   <main>
-    <section class="intro">
-      <div><p class="eyebrow">EMPLOYEE SELF-SERVICE</p><h1>My leave</h1>
-        <p>Request time off and see what the manager will review.</p></div>
-      <label class="user-select">Signed in as
+    <section class="page-heading">
+      <div>
+        <p class="eyebrow">EMPLOYEE WORKSPACE</p>
+        <h1>Your workday, made easier.</h1>
+        <p class="subtitle">Manage time off and keep your attendance up to date.</p>
+      </div>
+      <label class="user-select">Viewing as
         <select id="user-select" aria-label="Choose employee"></select>
       </label>
     </section>
-    <section class="balance-card" id="balance-card" aria-live="polite">
-      <div><span class="eyebrow">LEAVE BALANCE</span><strong id="remaining">—</strong><span>days remaining</span></div>
-      <div class="balance-meta"><span id="used">— used</span><span id="total">— total</span></div>
-    </section>
-    <div class="content-grid">
-      <section class="panel">
-        <div class="panel-heading"><div><p class="eyebrow">NEW REQUEST</p><h2>Request leave</h2></div></div>
-        <form id="leave-form">
-          <div class="form-row">
-            <label>Start date<input type="date" name="start_date" required></label>
-            <label>End date<input type="date" name="end_date" required></label>
+
+    <section id="summary-cards" class="stats-grid" aria-label="Your summary"></section>
+    <p id="page-message" class="page-message" role="status" hidden></p>
+
+    <section class="section-block">
+      <div class="section-title">
+        <div><p class="eyebrow">QUICK ACTIONS</p><h2>Make a request</h2></div>
+      </div>
+      <div class="two-column">
+        <section class="panel">
+          <div class="panel-heading">
+            <div><span class="panel-icon">↗</span><div><h3>Request time off</h3><p>Get a clear recommendation before your manager reviews it.</p></div></div>
           </div>
-          <label>Reason<textarea name="reason" rows="3" maxlength="300" required placeholder="A short note for your manager"></textarea></label>
-          <button type="submit">Check and send request</button>
-          <p class="form-message" id="form-message" role="status"></p>
-        </form>
+          <form id="leave-form" class="form-grid">
+            <div class="form-row">
+              <label>First day<input type="date" name="start_date" required></label>
+              <label>Last day<input type="date" name="end_date" required></label>
+            </div>
+            <label>Reason<textarea name="reason" rows="2" maxlength="300" required placeholder="Add a short note for your manager"></textarea></label>
+            <div class="form-footer"><span id="leave-message" class="form-message" role="status"></span><button type="submit">Review request <span aria-hidden="true">→</span></button></div>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-heading">
+            <div><span class="panel-icon accent-orange">◷</span><div><h3>Fix an attendance record</h3><p>Tell your manager what was recorded and what needs correcting.</p></div></div>
+          </div>
+          <form id="correction-form" class="form-grid">
+            <div class="form-row">
+              <label>Work date<input type="date" name="correction_date" id="correction-date" required></label>
+              <label>Reason<input type="text" name="reason" maxlength="300" required placeholder="e.g. Missed clock-in"></label>
+            </div>
+            <div class="current-record">
+              <span>Current clock-in <strong id="current-clock-in">Choose a date</strong></span>
+              <span>Current clock-out <strong id="current-clock-out">Choose a date</strong></span>
+            </div>
+            <div class="form-row">
+              <label>Requested clock-in<input type="time" name="requested_clock_in"></label>
+              <label>Requested clock-out<input type="time" name="requested_clock_out"></label>
+            </div>
+            <div class="form-footer"><span id="current-record-note" class="form-hint">Choose a work date to load the recorded times.</span><button type="submit">Send correction <span aria-hidden="true">→</span></button></div>
+            <p id="correction-message" class="form-message" role="status"></p>
+          </form>
+        </section>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <div class="section-title">
+        <div><p class="eyebrow">YOUR REQUESTS</p><h2>Track progress</h2></div>
+      </div>
+      <div class="two-column">
+        <section class="panel">
+          <div class="panel-heading"><div><h3>Time off</h3><p>Recommendations are advisory; your manager decides.</p></div></div>
+          <div id="leave-list" class="request-list"></div>
+        </section>
+        <section class="panel">
+          <div class="panel-heading"><div><h3>Attendance corrections</h3><p>See decisions and manager comments here.</p></div></div>
+          <div id="correction-list" class="request-list"></div>
+        </section>
+      </div>
+    </section>
+
+    <section class="two-column section-block">
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">UPCOMING</p><h3>Team leave calendar</h3></div></div>
+        <div id="team-calendar" class="simple-list"></div>
       </section>
-      <section class="panel request-panel">
-        <div class="panel-heading"><div><p class="eyebrow">YOUR HISTORY</p><h2>My requests</h2></div></div>
-        <div id="request-list" class="request-list"><p class="muted">Choose an employee to view requests.</p></div>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">WHAT'S HAPPENING</p><h3>Recent activity</h3></div></div>
+        <div id="activity-list" class="activity-list"></div>
       </section>
-    </div>
+    </section>
   </main>
   <script src="/static/app.js"></script>
 </body>

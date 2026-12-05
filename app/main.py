@@ -1,4 +1,5 @@
-from datetime import date
+import sqlite3
+from datetime import date, time
 from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException
@@ -33,6 +34,14 @@ class DecisionInput(BaseModel):
     comment: str = Field(min_length=1, max_length=300)
 
 
+class AttendanceCorrectionInput(BaseModel):
+    user_id: int
+    correction_date: date
+    requested_clock_in: time | None = None
+    requested_clock_out: time | None = None
+    reason: str = Field(min_length=1, max_length=300)
+
+
 def get_user(user_id: int):
     with connect() as connection:
         user = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -62,6 +71,24 @@ def get_request(request_id: int):
     return row
 
 
+def add_activity(
+    connection: sqlite3.Connection,
+    actor_id: int,
+    subject_user_id: int,
+    team: str,
+    event_type: str,
+    summary: str,
+) -> None:
+    connection.execute(
+        """
+        INSERT INTO activity_logs
+            (actor_id, subject_user_id, team, event_type, summary)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (actor_id, subject_user_id, team, event_type, summary),
+    )
+
+
 @app.get("/")
 def home():
     return FileResponse(BASE_DIR / "static" / "employee.html")
@@ -79,6 +106,135 @@ def users():
             "SELECT id, name, role, team FROM users ORDER BY id"
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+@app.get("/dashboard")
+def dashboard(user_id: int, x_user_id: int | None = Header(default=None)):
+    viewer = require_selected_user(user_id, x_user_id)
+    with connect() as connection:
+        if viewer["role"] == "employee":
+            balance_row = connection.execute(
+                """
+                SELECT total_days - used_days AS remaining_days
+                FROM leave_balances WHERE user_id = ?
+                """,
+                (user_id,),
+            ).fetchone()
+            if balance_row is None:
+                raise HTTPException(status_code=404, detail="Leave balance not found.")
+            leave_pending = connection.execute(
+                "SELECT COUNT(*) FROM leave_requests WHERE user_id = ? AND status = 'pending'",
+                (user_id,),
+            ).fetchone()[0]
+            corrections_pending = connection.execute(
+                """
+                SELECT COUNT(*) FROM attendance_corrections
+                WHERE user_id = ? AND status = 'pending'
+                """,
+                (user_id,),
+            ).fetchone()[0]
+            return {
+                "role": "employee",
+                "remaining_days": balance_row["remaining_days"],
+                "pending_leave_requests": leave_pending,
+                "pending_attendance_corrections": corrections_pending,
+            }
+
+        leave_pending = connection.execute(
+            """
+            SELECT COUNT(*) FROM leave_requests r
+            JOIN users u ON u.id = r.user_id
+            WHERE u.manager_id = ? AND r.status = 'pending'
+            """,
+            (user_id,),
+        ).fetchone()[0]
+        corrections_pending = connection.execute(
+            """
+            SELECT COUNT(*) FROM attendance_corrections c
+            JOIN users u ON u.id = c.user_id
+            WHERE u.manager_id = ? AND c.status = 'pending'
+            """,
+            (user_id,),
+        ).fetchone()[0]
+        team_members = connection.execute(
+            "SELECT COUNT(*) FROM users WHERE manager_id = ?",
+            (user_id,),
+        ).fetchone()[0]
+        off_today = connection.execute(
+            """
+            SELECT COUNT(DISTINCT r.user_id) FROM leave_requests r
+            JOIN users u ON u.id = r.user_id
+            WHERE u.team = ? AND r.status = 'approved'
+              AND r.start_date <= ? AND r.end_date >= ?
+            """,
+            (viewer["team"], date.today().isoformat(), date.today().isoformat()),
+        ).fetchone()[0]
+    return {
+        "role": "manager",
+        "pending_leave_requests": leave_pending,
+        "pending_attendance_corrections": corrections_pending,
+        "team_members": team_members,
+        "team_members_off_today": off_today,
+    }
+
+
+@app.get("/team/calendar")
+def team_calendar(user_id: int, x_user_id: int | None = Header(default=None)):
+    viewer = require_selected_user(user_id, x_user_id)
+    today = date.today().isoformat()
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT u.name, r.start_date, r.end_date, r.days
+            FROM leave_requests r JOIN users u ON u.id = r.user_id
+            WHERE u.team = ? AND r.status = 'approved' AND r.end_date >= ?
+            ORDER BY r.start_date, u.name LIMIT 20
+            """,
+            (viewer["team"], today),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@app.get("/activity")
+def recent_activity(user_id: int, x_user_id: int | None = Header(default=None)):
+    viewer = require_selected_user(user_id, x_user_id)
+    filter_column = "a.subject_user_id" if viewer["role"] == "employee" else "a.team"
+    filter_value = user_id if viewer["role"] == "employee" else viewer["team"]
+    with connect() as connection:
+        rows = connection.execute(
+            f"""
+            SELECT a.event_type, a.summary, a.created_at, actor.name AS actor_name
+            FROM activity_logs a
+            JOIN users actor ON actor.id = a.actor_id
+            WHERE {filter_column} = ?
+            ORDER BY a.id DESC LIMIT 20
+            """,
+            (filter_value,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@app.get("/attendance-record")
+def attendance_record(
+    user_id: int,
+    work_date: date,
+    x_user_id: int | None = Header(default=None),
+):
+    employee = require_selected_user(user_id, x_user_id)
+    if employee["role"] != "employee":
+        raise HTTPException(status_code=403, detail="This page is for employees.")
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT clock_in, clock_out FROM attendance_records
+            WHERE user_id = ? AND work_date = ?
+            """,
+            (user_id, work_date.isoformat()),
+        ).fetchone()
+    return {
+        "recorded_clock_in": row["clock_in"] if row else None,
+        "recorded_clock_out": row["clock_out"] if row else None,
+    }
 
 
 @app.get("/balance/{user_id}")
@@ -128,6 +284,14 @@ def create_leave_request(
             ),
         )
         request_id = cursor.lastrowid
+        add_activity(
+            connection,
+            payload.user_id,
+            payload.user_id,
+            user["team"],
+            "leave_submitted",
+            f"{user['name']} submitted a leave request.",
+        )
     recommendation = make_recommendation(
         request_id, payload.user_id, user["team"], payload.start_date, payload.end_date
     )
@@ -164,6 +328,231 @@ def employee_requests(
             (user_id,),
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+@app.post("/attendance-corrections", status_code=201)
+def create_attendance_correction(
+    payload: AttendanceCorrectionInput,
+    x_user_id: int | None = Header(default=None),
+):
+    employee = require_selected_user(payload.user_id, x_user_id)
+    if employee["role"] != "employee":
+        raise HTTPException(
+            status_code=403, detail="Only employees can request corrections."
+        )
+    if payload.correction_date > date.today():
+        raise HTTPException(
+            status_code=400, detail="Correction date cannot be in the future."
+        )
+    if not payload.reason.strip():
+        raise HTTPException(status_code=400, detail="Please add a short reason.")
+    def format_time(value: time | None) -> str | None:
+        return value.strftime("%H:%M") if value else None
+
+    requested_times = (
+        format_time(payload.requested_clock_in),
+        format_time(payload.requested_clock_out),
+    )
+    if not any(requested_times):
+        raise HTTPException(
+            status_code=400, detail="Enter at least one corrected attendance time."
+        )
+
+    with connect() as connection:
+        recorded = connection.execute(
+            """
+            SELECT clock_in, clock_out FROM attendance_records
+            WHERE user_id = ? AND work_date = ?
+            """,
+            (payload.user_id, payload.correction_date.isoformat()),
+        ).fetchone()
+        recorded_times = (
+            (recorded["clock_in"], recorded["clock_out"])
+            if recorded
+            else (None, None)
+        )
+        if not any(
+            requested is not None and requested != previous
+            for requested, previous in zip(requested_times, recorded_times)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="The requested times must change the attendance record.",
+            )
+        cursor = connection.execute(
+            """
+            INSERT INTO attendance_corrections
+                (user_id, correction_date, recorded_clock_in, recorded_clock_out,
+                 requested_clock_in, requested_clock_out, reason, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+            """,
+            (
+                payload.user_id,
+                payload.correction_date.isoformat(),
+                recorded_times[0],
+                recorded_times[1],
+                requested_times[0],
+                requested_times[1],
+                payload.reason.strip(),
+            ),
+        )
+        correction_id = cursor.lastrowid
+        add_activity(
+            connection,
+            employee["id"],
+            employee["id"],
+            employee["team"],
+            "attendance_correction_submitted",
+            f"{employee['name']} submitted an attendance correction.",
+        )
+    return {"id": correction_id, "status": "pending"}
+
+
+@app.get("/attendance-corrections")
+def employee_corrections(
+    user_id: int, x_user_id: int | None = Header(default=None)
+):
+    employee = require_selected_user(user_id, x_user_id)
+    if employee["role"] != "employee":
+        raise HTTPException(status_code=403, detail="This page is for employees.")
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, correction_date, recorded_clock_in, recorded_clock_out,
+                   requested_clock_in, requested_clock_out, reason, status,
+                   manager_comment, created_at
+            FROM attendance_corrections WHERE user_id = ?
+            ORDER BY created_at DESC
+            """,
+            (user_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@app.get("/manager/attendance-corrections")
+def manager_corrections(
+    manager_id: int, x_user_id: int | None = Header(default=None)
+):
+    manager = require_selected_user(manager_id, x_user_id)
+    if manager["role"] != "manager":
+        raise HTTPException(status_code=403, detail="Manager access required.")
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT c.*, u.name AS employee_name
+            FROM attendance_corrections c
+            JOIN users u ON u.id = c.user_id
+            WHERE c.status = 'pending' AND u.manager_id = ?
+            ORDER BY c.created_at
+            """,
+            (manager_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@app.post("/attendance-corrections/{correction_id}/decision")
+def decide_attendance_correction(
+    correction_id: int,
+    payload: DecisionInput,
+    x_user_id: int | None = Header(default=None),
+):
+    manager = require_selected_user(payload.manager_id, x_user_id)
+    if manager["role"] != "manager":
+        raise HTTPException(status_code=403, detail="Manager access required.")
+    if payload.decision not in {"approve", "reject"}:
+        raise HTTPException(status_code=400, detail="Decision must be approve or reject.")
+    if not payload.comment.strip():
+        raise HTTPException(status_code=400, detail="Please add a short decision reason.")
+    with connect() as connection:
+        correction = connection.execute(
+            """
+            SELECT c.*, u.name, u.manager_id
+            FROM attendance_corrections c JOIN users u ON u.id = c.user_id
+            WHERE c.id = ?
+            """,
+            (correction_id,),
+        ).fetchone()
+        if correction is None:
+            raise HTTPException(status_code=404, detail="Attendance correction not found.")
+        if correction["manager_id"] != manager["id"]:
+            raise HTTPException(
+                status_code=403, detail="This correction is not on your team."
+            )
+        status = "approved" if payload.decision == "approve" else "rejected"
+        record = None
+        if status == "approved":
+            record = connection.execute(
+                """
+                SELECT id, clock_in, clock_out FROM attendance_records
+                WHERE user_id = ? AND work_date = ?
+                """,
+                (correction["user_id"], correction["correction_date"]),
+            ).fetchone()
+            current_times = (
+                (record["clock_in"], record["clock_out"])
+                if record
+                else (None, None)
+            )
+            requested_snapshot = (
+                correction["recorded_clock_in"],
+                correction["recorded_clock_out"],
+            )
+            if current_times != requested_snapshot:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Attendance changed since this correction was submitted.",
+                )
+        cursor = connection.execute(
+            """
+            UPDATE attendance_corrections SET status = ?, manager_comment = ?
+            WHERE id = ? AND status = 'pending'
+            """,
+            (status, payload.comment.strip(), correction_id),
+        )
+        if cursor.rowcount != 1:
+            raise HTTPException(
+                status_code=409, detail="This correction has already been decided."
+            )
+        if status == "approved":
+            requested_in = correction["requested_clock_in"]
+            requested_out = correction["requested_clock_out"]
+            if record is None:
+                connection.execute(
+                    """
+                    INSERT INTO attendance_records
+                        (user_id, work_date, clock_in, clock_out)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        correction["user_id"],
+                        correction["correction_date"],
+                        requested_in,
+                        requested_out,
+                    ),
+                )
+            else:
+                connection.execute(
+                    """
+                    UPDATE attendance_records
+                    SET clock_in = COALESCE(?, clock_in),
+                        clock_out = COALESCE(?, clock_out)
+                    WHERE id = ?
+                    """,
+                    (requested_in, requested_out, record["id"]),
+                )
+        add_activity(
+            connection,
+            manager["id"],
+            correction["user_id"],
+            manager["team"],
+            f"attendance_correction_{status}",
+            f"{manager['name']} {status} {correction['name']}'s attendance correction.",
+        )
+    return {
+        "id": correction_id,
+        "status": status,
+        "manager_comment": payload.comment.strip(),
+    }
 
 
 @app.get("/manager/requests")
@@ -243,6 +632,14 @@ def decide_request(
                 "UPDATE leave_balances SET used_days = used_days + ? WHERE user_id = ?",
                 (request["days"], request["user_id"]),
             )
+        add_activity(
+            connection,
+            manager["id"],
+            request["user_id"],
+            manager["team"],
+            f"leave_{status}",
+            f"{manager['name']} {status} {request['name']}'s leave request.",
+        )
     return {"id": request_id, "status": status, "manager_comment": payload.comment.strip()}
 
 

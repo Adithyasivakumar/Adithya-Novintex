@@ -1,9 +1,10 @@
-# TeamLeave
+# Daywise
 
-TeamLeave is a small employee leave-request and manager-review demo. Employees can
-check their balance and submit a request. The helper checks leave balance, the
-approved team calendar, and company rules, then explains a recommendation. Requests
-stay pending until a manager approves or rejects them with a comment.
+Daywise is a small employee attendance and leave workspace. Employees can request
+time off, ask for attendance-time corrections, check their balance, and follow
+manager decisions. Managers review requests, see the approved team leave calendar,
+and can follow a shared activity feed. Leave recommendations are advisory; the
+manager makes the final decision.
 
 ## Run locally
 
@@ -13,21 +14,22 @@ From the project root, run these three commands:
 2. `.venv/bin/pip install -r requirements.txt`
 3. `.venv/bin/python -m app.seed && .venv/bin/uvicorn app.main:app --reload`
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the employee page,
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the employee workspace,
 [http://127.0.0.1:8000/manager](http://127.0.0.1:8000/manager) for the manager
-page, and [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for the API.
+workspace, and [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for the API.
 Edit `.env` to set `ANTHROPIC_API_KEY` for Claude. Without it, the rule-based
 explanation fallback works without an external AI call.
 The demo login is a role-specific dropdown without passwords; it is not production
-authentication.
+authentication. The seed includes a pending attendance correction to make the
+manager review flow easy to try.
 
 ## Architecture
 
 1. Plain HTML, CSS, and JavaScript in `static/` provide employee and manager pages.
 2. FastAPI in `app/main.py` serves those pages and the JSON API.
-3. SQLite in `app/database.py` stores users, balances, requests, and agent logs.
-4. `app/rules.py` owns editable leave limits and all normal-code checks.
-5. `app/agent.py` calls tools and Claude when configured; managers decide outcomes.
+3. SQLite in `app/database.py` stores users, balances, leave and attendance records, activity, and AI tool logs.
+4. `app/rules.py` owns editable leave limits and normal-code rule checks.
+5. `app/agent.py` calls leave-check tools and optional Claude; managers decide outcomes.
 
 ## AI tools
 
@@ -35,9 +37,14 @@ authentication.
 - `get_team_calendar(team, start_date, end_date)` returns approved team leave.
 - `get_leave_rules()` returns the limits and holiday list.
 
-Tool results are recorded in `agent_logs` and can be viewed on a pending request.
+Tool results are recorded in `agent_logs` and can be viewed on a pending leave
+request. Submissions and manager decisions appear in the recent activity feed.
 Rule eligibility is computed in normal Python, not decided by the AI. The AI
 recommendation never changes request status.
+
+Employees can submit an attendance correction with a reason and requested
+clock-in/out times. The recorded values are loaded from their attendance record;
+approval updates that record, while rejection leaves it unchanged.
 
 ## Business rules
 
@@ -53,7 +60,8 @@ approved leave entries.
 
 ## Tests
 
-Run the focused rule tests with `.venv/bin/python -m unittest discover -s tests -v`.
+Run the rule and request-workflow tests with
+`.venv/bin/python -m unittest discover -s tests -v`.
 
 ## Deployment plan
 
